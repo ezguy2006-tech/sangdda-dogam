@@ -8,6 +8,8 @@
   - 아래: 말풍선 + 따개미·도감탐정 (Shorts와 같은 캐릭터·같은 목소리)
 차트·카드는 전부 직접 그린다(증권사 HTS·인베스팅 캡처·영화 장면 안 씀).
 """
+import functools
+import inspect
 import math
 import os
 import subprocess
@@ -66,7 +68,41 @@ def _ease(p):
     return 1 - (1 - p) ** 3
 
 
+# ── 렌더 캐시 (2026-11 속도 개선) ──────────────────────────
+# 카드는 (인자, t)의 순수 함수이고, 등장 애니메이션이 끝난 뒤(_ease 가 1로 고정된 뒤)에는 t 와 무관하게 같은 그림이다.
+# 그래서 '끝나는 시각' 이후 호출은 처음 그린 그림을 그대로 돌려준다(같은 객체 — 받은 쪽은 수정하지 말 것).
+# render() 는 같은 카드 객체가 연달아 오면 무대+메모 합성 결과까지 재사용한다.
+_SETTLE_CACHE = {}
+_CHART_BASE = {}
+
+
+def _settles(end_of):
+    """end_of(**인자_t_제외) → 이 시각 이후로는 그림이 안 변한다(None 이면 계속 변함)."""
+    def deco(fn):
+        sig = inspect.signature(fn)
+
+        def wrap(*args, **kw):
+            ba = sig.bind(*args, **kw)
+            ba.apply_defaults()
+            a = dict(ba.arguments)
+            t = a.pop("t")
+            end = end_of(**a)
+            if end is None or t < end:
+                return fn(*args, **kw)
+            key = (fn.__name__, repr(sorted(a.items())))
+            im = _SETTLE_CACHE.get(key)
+            if im is None:
+                if len(_SETTLE_CACHE) > 64:
+                    _SETTLE_CACHE.clear()
+                im = _SETTLE_CACHE[key] = fn(*args, **kw)
+            return im
+        functools.update_wrapper(wrap, fn)
+        return wrap
+    return deco
+
+
 # ── 무대 카드들 ──────────────────────────────────────────
+@_settles(lambda period, names, head, sub: 0.6 + 0.18 * max(0, len(names) - 1))
 def card_title(period, names, t, head="이번 주 사건파일", sub=None):
     p, d = _panel(STAGE)
     d.text((650, 170), head, font=F(110), fill=YEL, anchor="mm")
@@ -85,6 +121,7 @@ def card_title(period, names, t, head="이번 주 사건파일", sub=None):
     return p
 
 
+@_settles(lambda tally: 1.3)
 def card_tally(tally, t):
     p, d = _panel(STAGE)
     d.text((650, 70), f"판정 성적표 · {sum(tally.values())}건", font=F(60), fill=YEL, anchor="mm")
@@ -103,10 +140,17 @@ def card_tally(tally, t):
     return p
 
 
+@_settles(lambda rows, ev_idx, focus, pct, tag, label: {"draw": 1.0, "after": 0.6}.get(focus))
 def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉 · 최근 거래일"):
     """rows: [[날짜,시,고,저,종,거래량],...]. ev_idx: 사건일 인덱스.
     focus: 'draw'(그려지는 중) / 'event'(사건일 동그라미 글로우+화살표) / 'after'(그 뒤 며칠 강조 띠)."""
-    p, d = _panel(STAGE)
+    ck = (repr(rows), ev_idx, label) if focus == "event" else None
+    base = _CHART_BASE.get(ck) if ck else None
+    if base is not None:                        # 'event' 는 봉·날짜까지 t 와 무관 → 그려 둔 바탕 위에 글로우만 새로 그린다
+        p = base.copy()
+        d = ImageDraw.Draw(p)
+    else:
+        p, d = _panel(STAGE)
     lo = min(float(r[3]) for r in rows)
     hi = max(float(r[2]) for r in rows)
     span = (hi - lo) or 1
@@ -115,7 +159,8 @@ def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉
     step = (x1 - x0) / n
     Y = lambda v: y1 - (float(v) - lo) / span * (y1 - y0)  # noqa: E731
     show = n if focus != "draw" else max(1, int(n * _ease(t / 1.0)))
-    d.text((70, 48), label, font=F(34), fill=(170, 178, 205), anchor="lm")
+    if base is None:
+        d.text((70, 48), label, font=F(34), fill=(170, 178, 205), anchor="lm")
     if focus == "after" and ev_idx < n - 1:
         ax0 = x0 + step * (ev_idx + 0.5) + step * 0.5
         e = _ease(t / 0.6)
@@ -124,7 +169,7 @@ def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉
         p.alpha_composite(band)
         d = ImageDraw.Draw(p)
         d.text((ax0 + 14, y0 - 6), "그 뒤", font=F(36), fill=YEL, anchor="lt")
-    for i, r in enumerate(rows[:show]):
+    for i, r in enumerate(rows[:show] if base is None else ()):
         o, h_, l_, c = (float(v) for v in r[1:5])
         col = UP if c >= o else DOWN
         cx = x0 + step * (i + 0.5)
@@ -134,6 +179,10 @@ def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉
         if i % 5 == 0 or i in (n - 1, ev_idx):
             ds = str(r[0])
             d.text((cx, y1 + 30), f"{int(ds[4:6])}/{int(ds[6:8])}", font=F(26), fill=(130, 138, 165), anchor="mm")
+    if ck and base is None:
+        if len(_CHART_BASE) > 16:
+            _CHART_BASE.clear()
+        _CHART_BASE[ck] = p.copy()
     if focus == "event" and ev_idx < show:
         cx = x0 + step * (ev_idx + 0.5)
         r = rows[ev_idx]
@@ -142,13 +191,18 @@ def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉
         pulse = 1 + 0.06 * math.sin(t * 5)
         rad = max(step * 0.85, 40) * e * pulse                       # 사건 봉 하나만 감싼다
         ry = (max((Y(r[3]) - Y(r[2])) / 2 + 30, 60) * e * pulse) / max(rad, 1)
-        glow = Image.new("RGBA", p.size, (0, 0, 0, 0))
+        # 글로우는 그 둘레만 담는 작은 레이어에 그린다(정수 칸만큼 옮겨 그리면 래스터 결과가 같다)
+        gx0 = max(0, math.floor(cx - rad - 50))
+        gy0 = max(0, math.floor(cy - rad * ry - 50))
+        gx1 = min(p.width, math.ceil(cx + rad + 50))
+        gy1 = min(p.height, math.ceil(cy + rad * ry + 50))
+        glow = Image.new("RGBA", (max(1, gx1 - gx0), max(1, gy1 - gy0)), (0, 0, 0, 0))
         gd = ImageDraw.Draw(glow)
         for k in range(6, 0, -1):
-            gd.ellipse((cx - rad - k * 6, cy - rad * ry - k * 6, cx + rad + k * 6, cy + rad * ry + k * 6),
+            gd.ellipse((cx - rad - k * 6 - gx0, cy - rad * ry - k * 6 - gy0, cx + rad + k * 6 - gx0, cy + rad * ry + k * 6 - gy0),
                        outline=(255, 90, 160, 26 * (7 - k)), width=8)
-        gd.ellipse((cx - rad, cy - rad * ry, cx + rad, cy + rad * ry), outline=(255, 110, 180, 255), width=7)
-        p.alpha_composite(glow)
+        gd.ellipse((cx - rad - gx0, cy - rad * ry - gy0, cx + rad - gx0, cy + rad * ry - gy0), outline=(255, 110, 180, 255), width=7)
+        p.alpha_composite(glow, (gx0, gy0))
         d = ImageDraw.Draw(p)
         if t > 0.4:
             ea = _ease((t - 0.4) / 0.4)
@@ -170,6 +224,7 @@ def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉
     return p
 
 
+@_settles(lambda items, hot, title, hot_tag: 0.3 + 0.12 * max(0, min(len(items), 7) - 1))
 def card_disc(items, hot, t, title=None, hot_tag="사업 내용 공시"):
     """items: 공시 제목들, hot: 강조할 제목(사업 내용 공시)."""
     p, d = _panel(STAGE)
@@ -193,6 +248,7 @@ def card_disc(items, hot, t, title=None, hot_tag="사업 내용 공시"):
     return p
 
 
+@_settles(lambda mark, label: 0.55)
 def card_stamp(mark, label, t):
     p, d = _panel(STAGE)
     d.text((650, 70), "이 움직임, 그날 공시로 설명되나?", font=F(56), fill=YEL, anchor="mm")
@@ -211,6 +267,12 @@ def memo(img, items, t_reveal):
         if len(items) > 6:
             items = [x for x in items if x[0] != drop]
     n = max(1, len(items))
+    es = [None if t_reveal < at else _ease((t_reveal - at) / 0.25) for _, _, _, at in items]
+    settled = all(e is None or e == 1.0 for e in es)
+    key = (repr(items), tuple(e is not None for e in es)) if settled else None
+    if key is not None and key in _MEMO_CACHE:
+        img.alpha_composite(_MEMO_CACHE[key], MEMO[:2])
+        return
     step = min(100, 490 // n)
     k = step / 100
     y = 96
@@ -224,17 +286,25 @@ def memo(img, items, t_reveal):
             f = F(f.size - 2, num=True)
         d.text((30 + (1 - e) * 30, y + int(38 * k)), val, font=f, fill=col, anchor="lt")
         y += step
+    if key is not None:
+        if len(_MEMO_CACHE) > 64:
+            _MEMO_CACHE.clear()
+        _MEMO_CACHE[key] = p
     img.alpha_composite(p, MEMO[:2])
 
 
-def bubble(img, ln, p):
-    who = ln["who"]
+_MEMO_CACHE = {}
+_BUBBLE_CACHE = {}
+
+
+def _bubble_layer(who, text):
+    """말풍선 전체 레이어(1920×1080, 투명 배경) — 같은 줄의 등장 애니메이션 프레임끼리 공유."""
     x0, y0, x1, y1 = BUB
     f = F(54)
-    lines = D._wrap(ln["text"], f, x1 - x0 - 80)
+    lines = D._wrap(text, f, x1 - x0 - 80)
     while len(lines) > 2 and f.size > 40:
         f = F(f.size - 4)
-        lines = D._wrap(ln["text"], f, x1 - x0 - 80)
+        lines = D._wrap(text, f, x1 - x0 - 80)
     lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
     d.rounded_rectangle((x0, y0, x1, y1), radius=40, fill=(255, 255, 255, 255), outline=INK, width=6)
@@ -257,14 +327,41 @@ def bubble(img, ln, p):
             if s:
                 d.text((cx, yy + k * lh), s, font=f, fill=(UP if re.match(r"[+-]?\d", s) else INK) + (255,), anchor="lm")
                 cx += f.getlength(s)
+    return lay
+
+
+_BUBBLE_LAYER = {}
+
+
+def bubble(img, ln, p):
+    who = ln["who"]
+    x0, y0, x1, y1 = BUB
     e = _ease(p / 0.15)
+    ck = (who, ln["text"])
+    if e >= 0.999 and ck in _BUBBLE_CACHE:      # 등장 애니메이션이 끝난 말풍선은 그린 영역만 잘라 둔 것을 합성
+        lay, box = _BUBBLE_CACHE[ck]
+        img.alpha_composite(lay, box[:2])
+        return
+    if ck not in _BUBBLE_LAYER:
+        _BUBBLE_LAYER.clear()
+        _BUBBLE_LAYER[ck] = _bubble_layer(who, ln["text"])
+    lay = _BUBBLE_LAYER[ck]
+    box = lay.getbbox()                         # 투명 영역은 합성해도 그대로라 잘라도 결과가 같다
     if e < 0.999:
         s = 0.94 + 0.06 * e
         cxm, cym = (x0 + x1) / 2, (y0 + y1) / 2
-        lay2 = lay.resize((int(W * s), int(H * s)), Image.BILINEAR)
-        lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        lay.alpha_composite(lay2, (int(cxm - cxm * s), int(cym - cym * s)))
-    img.alpha_composite(lay)
+        ow, oh = int(W * s), int(H * s)
+        rx, ry = W / ow, H / oh
+        # 전체 레이어를 줄이는 대신 말풍선이 있는 부분만 같은 좌표계로 줄인다(resize 의 box 인자 — 표본 위치가 전체 축소와 같다)
+        j0, i0 = max(0, math.floor(box[0] / rx) - 3), max(0, math.floor(box[1] / ry) - 3)
+        j1, i1 = min(ow, math.ceil(box[2] / rx) + 3), min(oh, math.ceil(box[3] / ry) + 3)
+        part = lay.resize((j1 - j0, i1 - i0), Image.BILINEAR, box=(j0 * rx, i0 * ry, j1 * rx, i1 * ry))
+        img.alpha_composite(part, (int(cxm - cxm * s) + j0, int(cym - cym * s) + i0))
+        return
+    if len(_BUBBLE_CACHE) > 256:
+        _BUBBLE_CACHE.clear()
+    _BUBBLE_CACHE[ck] = (lay.crop(box), box)
+    img.alpha_composite(_BUBBLE_CACHE[ck][0], box[:2])
 
 
 def render(scenes, lines, durs, out_path, period, head="상따도감 주간 사건파일", only_times=None):
@@ -277,23 +374,39 @@ def render(scenes, lines, durs, out_path, period, head="상따도감 주간 사�
     for i, sc in enumerate(scenes):
         key_start.setdefault(sc["key"], starts[i])
 
+    stage_cache = {}                       # 무대 레이어(배경+탭+카드+메모+고지) — 카드·메모가 멈춘 동안 재사용
+
     def make(t, li, faces):
         ln, sc = lines[li], scenes[li]
         lt = t - starts[li]
-        frame = base.copy()
-        _tabs(frame, sc.get("section"), period, head)
         ts = t - key_start[sc["key"]]
         card = sc["stage"](ts)
         cp = _ease(ts / 0.2)
-        if cp < 0.999:
-            s = 0.95 + 0.05 * cp
-            c2 = card.resize((int(card.width * s), int(card.height * s)), Image.BILINEAR)
-            frame.alpha_composite(c2, (STAGE[0] + (card.width - c2.width) // 2, STAGE[1] + (card.height - c2.height) // 2))
-        else:
-            frame.alpha_composite(card, STAGE[:2])
+        mitems = None
         if sc.get("memo") is not None:     # 등장 시각 = 그 항목이 붙은 대사 줄의 시작
-            memo(frame, [(a, b, c, starts[k]) for a, b, c, k in sc["memo"]], t)
-        ImageDraw.Draw(frame).text((1880, 96), "투자 판단의 책임은 본인에게 있습니다", font=F(24), fill=(120, 128, 155), anchor="rm")
+            mitems = [(a, b, c, starts[k]) for a, b, c, k in sc["memo"]]
+        skey = None
+        if cp >= 0.999 and any(card is v for v in _SETTLE_CACHE.values()):
+            mstate = None if mitems is None else tuple(t >= at + 0.25 if t >= at else None for *_, at in mitems)
+            if mstate is None or all(x is not False for x in mstate):
+                skey = (sc.get("section"), id(card), repr(mitems), mstate)
+        if skey is not None and skey in stage_cache:
+            frame = stage_cache[skey].copy()
+        else:
+            frame = base.copy()
+            _tabs(frame, sc.get("section"), period, head)
+            if cp < 0.999:
+                s = 0.95 + 0.05 * cp
+                c2 = card.resize((int(card.width * s), int(card.height * s)), Image.BILINEAR)
+                frame.alpha_composite(c2, (STAGE[0] + (card.width - c2.width) // 2, STAGE[1] + (card.height - c2.height) // 2))
+            else:
+                frame.alpha_composite(card, STAGE[:2])
+            if mitems is not None:
+                memo(frame, mitems, t)
+            ImageDraw.Draw(frame).text((1880, 96), "투자 판단의 책임은 본인에게 있습니다", font=F(24), fill=(120, 128, 155), anchor="rm")
+            if skey is not None:
+                stage_cache.clear()
+                stage_cache[skey] = frame.copy()
         for who in ("ant", "owl"):
             spk = who == ln["who"]
             im = D.char_img(who, faces[who], dim=not spk, h=330 if who == "ant" else 350)
@@ -327,7 +440,7 @@ def render(scenes, lines, durs, out_path, period, head="상따도감 주간 사�
         while li + 1 < len(lines) and t >= starts[li + 1]:
             li += 1
         faces[lines[li]["who"]] = lines[li]["face"]
-        proc.stdin.write(make(t, li, faces).convert("RGB").tobytes())
+        proc.stdin.write(make(t, li, faces).tobytes("raw", "RGB"))     # convert("RGB").tobytes() 와 같은 바이트, 변환 1번 생략
     proc.stdin.close()
     proc.wait()
     ev, prev = [], None
@@ -350,6 +463,7 @@ ORANGE = (255, 170, 80)
 KIND_COL = {"us": BLUE, "macro": YEL, "ir": GREEN, "ipo": PINK, "pay": ORANGE}
 
 
+@_settles(lambda rows, label, base_idx, base_label: 1.1)
 def card_index(rows, t, label="코스피 종가", base_idx=1, base_label="전주 금요일"):
     """rows: [(날짜 'YYYY-MM-DD', 종가, 등락률%)] — 거래소 공식 종가만 넣는다."""
     p, d = _panel(STAGE)
@@ -398,6 +512,7 @@ def card_index(rows, t, label="코스피 종가", base_idx=1, base_label="전주
     return p
 
 
+@_settles(lambda days, focus, head: 0.3 + 0.08 * max(0, len(days) - 1))
 def card_calendar(days, focus, t, head="이번 주 일정표"):
     """days: [(요일, '11/2', [(kind, text), ...]) ×5]. focus: 강조할 열 index 또는 None."""
     p, d = _panel(STAGE)
@@ -437,6 +552,7 @@ def card_calendar(days, focus, t, head="이번 주 일정표"):
     return p
 
 
+@_settles(lambda rows: 0.5 + 0.12 * max(0, len(rows) - 1))
 def card_ipo(rows, t):
     """rows: [(종목, 청약일, 공모가 문자열, 확정여부, 주간사)]"""
     p, d = _panel(STAGE)
@@ -462,6 +578,7 @@ def card_ipo(rows, t):
     return p
 
 
+@_settles(lambda head, big, sub, nodes: max(0.6, 0.6 + 0.35 * max(0, len(nodes) - 1)))
 def card_timeline(head, big, sub, nodes, t):
     """nodes: [(날짜, 설명, 색)]"""
     p, d = _panel(STAGE)
@@ -484,6 +601,7 @@ def card_timeline(head, big, sub, nodes, t):
     return p
 
 
+@_settles(lambda head, items: 0.3 + 0.15 * max(0, min(len(items), 3) - 1))
 def card_news(head, items, t):
     """items: [(언론사, 제목)] — 보도는 반드시 언론사를 붙여 보여준다. 제목이 길면 두 줄로 나눠 상자 안에 넣는다."""
     p, d = _panel(STAGE)
