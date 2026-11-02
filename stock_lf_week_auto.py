@@ -628,7 +628,10 @@ def build_script(F):
                 sc = S(f"s{si}_tl", sec, lambda t, it=items, nm=name: C.card_disc(it, {it[-1]}, t, title=f"{nm} 유상증자 일정", hot_tag="이번 주"), mem)
             add("owl", "inspect", f"{md(e['disc_date'])} {josa(name, '이', '가')} {method}유상증자를 {fix}공시했습니다.{size}", sc,
                 mem, ("유상증자 규모", won(e["size"]), C.WHITE) if e.get("size") else None)
-            add("owl", "base", f"납입일은 {md(e['date'])}입니다." + (f" 발행가는 {e['price']:,}원입니다." if e.get("price") else ""), sc,
+            # kind=list 이면 e["date"]는 상장예정일이다(납입일은 e["pay"]) — 상장일을 '납입일'이라 말하던 문제
+            when = (f"납입일은 {md(e['date'])}입니다." if e["kind"] == "pay" else
+                    (f"납입일은 {md(e['pay'])}, " if e.get("pay") else "") + f"신주 상장 예정일은 {md(e['date'])}입니다.")
+            add("owl", "base", when + (f" 발행가는 {e['price']:,}원입니다." if e.get("price") else ""), sc,
                 mem, ("납입일", mdw(e["date"]), C.ORANGE) if e["kind"] == "pay" else None)
             if e.get("list"):
                 mem.append(("신주 상장예정", mdw(e["list"]), C.GREEN, len(lines) - 1))
@@ -803,6 +806,8 @@ def make_chapters(F, durs):
         if ok and end - s < 10:
             continue
         ok.append((s, nm))
+    while len(ok) > 1 and ok[1][0] < 10:              # 첫 챕터(00:00)도 10초 이상 — 짧으면 다음 챕터를 첫 챕터에 합친다
+        del ok[1]
     assert ok[0][0] == 0 and len(ok) >= 3, f"챕터 규칙 위반 {ok}"
     return [f"{s // 60}:{s % 60:02d} {nm}" for s, nm in ok]
 

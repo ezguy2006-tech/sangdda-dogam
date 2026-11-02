@@ -413,6 +413,8 @@ def make_chapters(X, durs):
         if ok and end - s < 10:
             continue
         ok.append((s, n))
+    while len(ok) > 1 and ok[1][0] < 10:              # 첫 챕터(00:00)도 10초 이상 — 짧으면 다음 챕터를 첫 챕터에 합친다
+        del ok[1]
     assert ok[0][0] == 0 and len(ok) >= 3, f"챕터 규칙 위반 {ok}"
     return [f"{s // 60}:{s % 60:02d} {n}" for s, n in ok]
 
