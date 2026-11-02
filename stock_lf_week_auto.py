@@ -134,24 +134,38 @@ def _dates(seg):
     return [datetime.date(int(y), int(m), int(d)) for y, m, d in re.findall(r"(20\d\d)\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", seg)]
 
 
+_DATE_ONLY_WORDS = {"정정전", "정정후", "변경전", "변경후", "예정"}
+
+
+def _label_dates(seg):
+    """항목 이름 바로 뒤의 날짜들만. 다음 항목 이름(한글 단어)이 나오면 거기서 자른다
+    — 번호 없는 정정표에서 '납입일 … 신주의 배당기산일 2026년 1월 1일'의 배당기산일을 납입일로 읽지 않게."""
+    for w in re.finditer(r"[가-힣]{2,}", seg):
+        if w.group(0) not in _DATE_ONLY_WORDS:
+            seg = seg[:w.start()]
+            break
+    return _dates(seg)
+
+
 def parse_rights(t):
     """유상증자결정 공시 원문 → 납입일·상장예정일(정정이면 '변경 후' = 마지막 날짜)·규모. 못 읽으면 None."""
     out = {}
     m = re.search(r"납입일(.{0,170}?)(?=\s\d{1,2}\.\s|$)", t)
-    ds = _dates(m.group(1)) if m else []
+    ds = _label_dates(m.group(1)) if m else []
     out["pay"] = ds[-1] if ds else None
     m = re.search(r"상장\s*예정일(.{0,170}?)(?=\s\d{1,2}\.\s|$)", t)
-    ds = _dates(m.group(1)) if m else []
+    ds = _label_dates(m.group(1)) if m else []
     out["list"] = ds[-1] if ds else None
     m = re.search(r"증자방식\s*(제3자배정증자|주주배정후 실권주 일반공모|주주우선공모증자|주주배정증자|일반공모증자)", t)
     out["method"] = {"제3자배정증자": "제3자배정", "주주배정후 실권주 일반공모": "주주배정", "주주우선공모증자": "주주우선공모",
                      "주주배정증자": "주주배정", "일반공모증자": "일반공모"}.get(m.group(1)) if m else None
-    sh = re.search(r"신주의 종류와 수\s*보통주식\s*\(주\)\s*([\d,]+)", t)
-    pr = re.search(r"신주 발행가액\s*보통주식\s*\(원\)\s*([\d,]+)", t)
+    # 정정 공시는 앞의 정정표에 '정정전' 값이 먼저 나오고 본문(변경 후)이 뒤에 온다 → 마지막 값을 쓴다
+    sh = ([None] + list(re.finditer(r"신주의 종류와 수\s*보통주식\s*\(주\)\s*([\d,]+)", t)))[-1]
+    pr = ([None] + list(re.finditer(r"신주 발행가액\s*보통주식\s*\(원\)\s*([\d,]+)", t)))[-1]
     out["shares"] = int(sh.group(1).replace(",", "")) if sh else None
     out["price"] = int(pr.group(1).replace(",", "")) if pr else None
     out["size"] = None
-    seg = re.search(r"자금조달의 목적(.{0,400}?)5\.\s*증자방식", t)
+    seg = ([None] + list(re.finditer(r"자금조달의 목적(.{0,400}?)5\.\s*증자방식", t)))[-1]
     if seg and out["shares"] and out["price"]:
         total = sum(int(x.replace(",", "")) for x in re.findall(r"\(원\)\s*([\d,]{7,})", seg.group(1)))
         calc = out["shares"] * out["price"]
