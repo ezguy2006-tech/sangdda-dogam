@@ -177,18 +177,23 @@ def parse_rights(t):
 def parse_earnings(doc):
     """영업(잠정)실적 공시 원문 → 분기 매출·영업이익(전년동기·직전분기 대비). 못 읽거나 숫자가 안 맞으면 None.
     표 형식: '매출액 당해실적 31,597,447 33,037,055 -4.4 - 28,686,037 10.1 -' (단위 백만원)."""
-    if "단위 : 백만원" not in doc:
+    if not re.search(r"단위\s*:\s*백만원", doc):
         return None
     q = re.search(r"당기실적\s*(\d{4})-(\d{2})-\d{2}\s*~\s*(\d{4})-(\d{2})-\d{2}", doc)
     out = {"q": f"{(int(q.group(4)) - 1) // 3 + 1}분기" if q else None}
     for key, label in (("rev", "매출액"), ("op", "영업이익")):
-        m = re.search(label + r" 당해실적 (-?[\d,]+) (-?[\d,]+|-) (-?[\d.]+|-) \S+ (-?[\d,]+|-) (-?[\d.]+|-)", doc)
+        # 증감률 칸은 숫자·'-' 외에 적자전환·흑자전환·적자지속 같은 글자도 온다(적자 표) → 글자면 증감률 없음(None)
+        m = re.search(label + r"(?:\(손실\))? 당해실적 (-?[\d,]+) (-?[\d,]+|-) (-?[\d.]+|-|[가-힣]+) \S+ (-?[\d,]+|-) (-?[\d.]+|-|[가-힣]+)", doc)
         if not m:
             return None
         num = lambda x: int(x.replace(",", "")) * 1_000_000 if re.fullmatch(r"-?[\d,]+", x) else None  # noqa: E731
         pct = lambda x: float(x) if re.fullmatch(r"-?[\d.]+", x) else None  # noqa: E731
         cur, prev, yoy_base = num(m.group(1)), num(m.group(2)), num(m.group(4))
         qoq, yoy = pct(m.group(3)), pct(m.group(5))
+        if yoy is not None and (yoy_base is None or yoy_base <= 0):
+            yoy = None                          # 기준이 적자·0이면 증감률을 검증할 수 없다 → 말하지 않는다
+        if qoq is not None and (prev is None or prev <= 0):
+            qoq = None
         if yoy is not None and yoy_base and yoy_base > 0 and cur is not None and abs((cur / yoy_base - 1) * 100 - yoy) > 0.6:
             return None                         # 공시의 증감률과 직접 계산이 어긋나면 파싱을 믿지 않는다
         if qoq is not None and prev and prev > 0 and abs((cur / prev - 1) * 100 - qoq) > 0.6:
