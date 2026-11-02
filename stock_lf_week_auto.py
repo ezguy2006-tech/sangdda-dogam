@@ -72,7 +72,7 @@ def has_batchim(w):
     if "가" <= ch <= "힣":
         return (ord(ch) - 0xAC00) % 28 != 0
     if ch.isdigit():
-        return ch in "13678"                  # 일·삼·육·칠·팔
+        return ch in "013678"                 # 영(0, 끝자리 0=십·백·천·만도 받침)·일·삼·육·칠·팔
     return ch.upper() in "LMNR"               # 엘·엠·엔·알
 
 
@@ -81,12 +81,15 @@ def josa(w, with_b, without_b):
 
 
 def won(n):
-    """1,480,899,838,000 → '1조 4,809억 원'"""
-    eok = round(n / 1e8)
-    jo, rest = divmod(eok, 10000)
+    """1,480,899,838,000 → '1조 4,809억 원' (억 단위 사사오입, 음수는 '-' 부호, 0<|n|<0.5억은 '1억 원 미만')"""
+    sign = "-" if n < 0 else ""
+    eok = (abs(int(n)) + 50_000_000) // 100_000_000      # round()는 짝수 반올림이라 2.5억→2억이 된다
+    if eok == 0 and n:
+        return f"{sign}1억 원 미만"                       # '0억 원'은 사실과 다르게 들린다
+    jo, rest = divmod(eok, 10000)                         # 음수를 divmod 하면 '-1조 5,191억'처럼 틀린다 → 절댓값으로
     if jo and rest:
-        return f"{jo}조 {rest:,}억 원"
-    return f"{jo}조 원" if jo else f"{rest:,}억 원"
+        return f"{sign}{jo}조 {rest:,}억 원"
+    return f"{sign}{jo}조 원" if jo else f"{sign}{rest:,}억 원"
 
 
 def and_join(names):
@@ -131,24 +134,38 @@ def _dates(seg):
     return [datetime.date(int(y), int(m), int(d)) for y, m, d in re.findall(r"(20\d\d)\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일", seg)]
 
 
+_DATE_ONLY_WORDS = {"정정전", "정정후", "변경전", "변경후", "예정"}
+
+
+def _label_dates(seg):
+    """항목 이름 바로 뒤의 날짜들만. 다음 항목 이름(한글 단어)이 나오면 거기서 자른다
+    — 번호 없는 정정표에서 '납입일 … 신주의 배당기산일 2026년 1월 1일'의 배당기산일을 납입일로 읽지 않게."""
+    for w in re.finditer(r"[가-힣]{2,}", seg):
+        if w.group(0) not in _DATE_ONLY_WORDS:
+            seg = seg[:w.start()]
+            break
+    return _dates(seg)
+
+
 def parse_rights(t):
     """유상증자결정 공시 원문 → 납입일·상장예정일(정정이면 '변경 후' = 마지막 날짜)·규모. 못 읽으면 None."""
     out = {}
     m = re.search(r"납입일(.{0,170}?)(?=\s\d{1,2}\.\s|$)", t)
-    ds = _dates(m.group(1)) if m else []
+    ds = _label_dates(m.group(1)) if m else []
     out["pay"] = ds[-1] if ds else None
     m = re.search(r"상장\s*예정일(.{0,170}?)(?=\s\d{1,2}\.\s|$)", t)
-    ds = _dates(m.group(1)) if m else []
+    ds = _label_dates(m.group(1)) if m else []
     out["list"] = ds[-1] if ds else None
     m = re.search(r"증자방식\s*(제3자배정증자|주주배정후 실권주 일반공모|주주우선공모증자|주주배정증자|일반공모증자)", t)
     out["method"] = {"제3자배정증자": "제3자배정", "주주배정후 실권주 일반공모": "주주배정", "주주우선공모증자": "주주우선공모",
                      "주주배정증자": "주주배정", "일반공모증자": "일반공모"}.get(m.group(1)) if m else None
-    sh = re.search(r"신주의 종류와 수\s*보통주식\s*\(주\)\s*([\d,]+)", t)
-    pr = re.search(r"신주 발행가액\s*보통주식\s*\(원\)\s*([\d,]+)", t)
+    # 정정 공시는 앞의 정정표에 '정정전' 값이 먼저 나오고 본문(변경 후)이 뒤에 온다 → 마지막 값을 쓴다
+    sh = ([None] + list(re.finditer(r"신주의 종류와 수\s*보통주식\s*\(주\)\s*([\d,]+)", t)))[-1]
+    pr = ([None] + list(re.finditer(r"신주 발행가액\s*보통주식\s*\(원\)\s*([\d,]+)", t)))[-1]
     out["shares"] = int(sh.group(1).replace(",", "")) if sh else None
     out["price"] = int(pr.group(1).replace(",", "")) if pr else None
     out["size"] = None
-    seg = re.search(r"자금조달의 목적(.{0,400}?)5\.\s*증자방식", t)
+    seg = ([None] + list(re.finditer(r"자금조달의 목적(.{0,400}?)5\.\s*증자방식", t)))[-1]
     if seg and out["shares"] and out["price"]:
         total = sum(int(x.replace(",", "")) for x in re.findall(r"\(원\)\s*([\d,]{7,})", seg.group(1)))
         calc = out["shares"] * out["price"]
@@ -160,18 +177,23 @@ def parse_rights(t):
 def parse_earnings(doc):
     """영업(잠정)실적 공시 원문 → 분기 매출·영업이익(전년동기·직전분기 대비). 못 읽거나 숫자가 안 맞으면 None.
     표 형식: '매출액 당해실적 31,597,447 33,037,055 -4.4 - 28,686,037 10.1 -' (단위 백만원)."""
-    if "단위 : 백만원" not in doc:
+    if not re.search(r"단위\s*:\s*백만원", doc):
         return None
     q = re.search(r"당기실적\s*(\d{4})-(\d{2})-\d{2}\s*~\s*(\d{4})-(\d{2})-\d{2}", doc)
     out = {"q": f"{(int(q.group(4)) - 1) // 3 + 1}분기" if q else None}
     for key, label in (("rev", "매출액"), ("op", "영업이익")):
-        m = re.search(label + r" 당해실적 (-?[\d,]+) (-?[\d,]+|-) (-?[\d.]+|-) \S+ (-?[\d,]+|-) (-?[\d.]+|-)", doc)
+        # 증감률 칸은 숫자·'-' 외에 적자전환·흑자전환·적자지속 같은 글자도 온다(적자 표) → 글자면 증감률 없음(None)
+        m = re.search(label + r"(?:\(손실\))? 당해실적 (-?[\d,]+) (-?[\d,]+|-) (-?[\d.]+|-|[가-힣]+) \S+ (-?[\d,]+|-) (-?[\d.]+|-|[가-힣]+)", doc)
         if not m:
             return None
         num = lambda x: int(x.replace(",", "")) * 1_000_000 if re.fullmatch(r"-?[\d,]+", x) else None  # noqa: E731
         pct = lambda x: float(x) if re.fullmatch(r"-?[\d.]+", x) else None  # noqa: E731
         cur, prev, yoy_base = num(m.group(1)), num(m.group(2)), num(m.group(4))
         qoq, yoy = pct(m.group(3)), pct(m.group(5))
+        if yoy is not None and (yoy_base is None or yoy_base <= 0):
+            yoy = None                          # 기준이 적자·0이면 증감률을 검증할 수 없다 → 말하지 않는다
+        if qoq is not None and (prev is None or prev <= 0):
+            qoq = None
         if yoy is not None and yoy_base and yoy_base > 0 and cur is not None and abs((cur / yoy_base - 1) * 100 - yoy) > 0.6:
             return None                         # 공시의 증감률과 직접 계산이 어긋나면 파싱을 믿지 않는다
         if qoq is not None and prev and prev > 0 and abs((cur / prev - 1) * 100 - qoq) > 0.6:
@@ -606,7 +628,10 @@ def build_script(F):
                 sc = S(f"s{si}_tl", sec, lambda t, it=items, nm=name: C.card_disc(it, {it[-1]}, t, title=f"{nm} 유상증자 일정", hot_tag="이번 주"), mem)
             add("owl", "inspect", f"{md(e['disc_date'])} {josa(name, '이', '가')} {method}유상증자를 {fix}공시했습니다.{size}", sc,
                 mem, ("유상증자 규모", won(e["size"]), C.WHITE) if e.get("size") else None)
-            add("owl", "base", f"납입일은 {md(e['date'])}입니다." + (f" 발행가는 {e['price']:,}원입니다." if e.get("price") else ""), sc,
+            # kind=list 이면 e["date"]는 상장예정일이다(납입일은 e["pay"]) — 상장일을 '납입일'이라 말하던 문제
+            when = (f"납입일은 {md(e['date'])}입니다." if e["kind"] == "pay" else
+                    (f"납입일은 {md(e['pay'])}, " if e.get("pay") else "") + f"신주 상장 예정일은 {md(e['date'])}입니다.")
+            add("owl", "base", when + (f" 발행가는 {e['price']:,}원입니다." if e.get("price") else ""), sc,
                 mem, ("납입일", mdw(e["date"]), C.ORANGE) if e["kind"] == "pay" else None)
             if e.get("list"):
                 mem.append(("신주 상장예정", mdw(e["list"]), C.GREEN, len(lines) - 1))
@@ -781,6 +806,8 @@ def make_chapters(F, durs):
         if ok and end - s < 10:
             continue
         ok.append((s, nm))
+    while len(ok) > 1 and ok[1][0] < 10:              # 첫 챕터(00:00)도 10초 이상 — 짧으면 다음 챕터를 첫 챕터에 합친다
+        del ok[1]
     assert ok[0][0] == 0 and len(ok) >= 3, f"챕터 규칙 위반 {ok}"
     return [f"{s // 60}:{s % 60:02d} {nm}" for s, nm in ok]
 
