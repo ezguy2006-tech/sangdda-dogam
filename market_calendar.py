@@ -28,6 +28,9 @@ US_HOLIDAYS = {
     D(2026, 7, 3), D(2026, 9, 7), D(2026, 11, 26), D(2026, 12, 25),
 }
 COVERED_YEARS = {2026}
+# 표가 없는 해에도 확실한 '양력 고정' 휴장일(신정·삼일절·근로자의날·어린이날·현충일·광복절·개천절·한글날·성탄절·연말휴장).
+# 설·추석(음력)·대체공휴일·임시공휴일은 규칙으로 못 정하니 그 해 표를 채워야 한다(events_between 경고 유지).
+FIXED_KRX_HOLIDAYS_MD = {(1, 1), (3, 1), (5, 1), (5, 5), (6, 6), (8, 15), (10, 3), (10, 9), (12, 25), (12, 31)}
 
 # (시작일, 결과 발표일, SEP 여부) — 결과는 미국 동부 14:00 = 한국 다음날 새벽 3시(서머타임 기준)
 FOMC = [
@@ -58,6 +61,8 @@ WD = "월화수목금토일"
 
 def is_krx_trading_day(d=None):
     d = d or datetime.date.today()
+    if d.year not in COVERED_YEARS and (d.month, d.day) in FIXED_KRX_HOLIDAYS_MD:
+        return False                      # 미등록 연도 1/1 을 거래일로 보던 문제(12/30 영상이 '내일=1/1'이 됨)
     return d.weekday() < 5 and d not in KRX_HOLIDAYS
 
 
