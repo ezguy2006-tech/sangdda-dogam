@@ -1,0 +1,31 @@
+# 상따도감 전용 저장소 - 허용 목록 방식(기본 전부 제외, 아래만 포함)
+*
+!.gitignore
+
+# 상따도감 + 공용 인프라 코드
+!stock_*.py
+!tts_budget.py
+!market_calendar.py
+!lf_engine.py
+!weekly_1010.py
+!run_review.py
+!pipeline.py
+!youtube_upload.py
+!typecast_tts.py
+!remote_bot.py
+!hotissue_video.py
+!hotissue_scraper.py
+!marine_survival_topics.py
+
+# 캐릭터 PNG (렌더 벤치용)
+!stock_work/
+stock_work/*
+!stock_work/chars/
+!stock_work/chars/**
+
+# 비밀값은 어떤 경우에도 제외
+client_secret*.json
+*token*.json
+*.env
+.env*
+*.log
