@@ -72,7 +72,7 @@ def has_batchim(w):
     if "가" <= ch <= "힣":
         return (ord(ch) - 0xAC00) % 28 != 0
     if ch.isdigit():
-        return ch in "13678"                  # 일·삼·육·칠·팔
+        return ch in "013678"                 # 영(0, 끝자리 0=십·백·천·만도 받침)·일·삼·육·칠·팔
     return ch.upper() in "LMNR"               # 엘·엠·엔·알
 
 
@@ -81,12 +81,15 @@ def josa(w, with_b, without_b):
 
 
 def won(n):
-    """1,480,899,838,000 → '1조 4,809억 원'"""
-    eok = round(n / 1e8)
-    jo, rest = divmod(eok, 10000)
+    """1,480,899,838,000 → '1조 4,809억 원' (억 단위 사사오입, 음수는 '-' 부호, 0<|n|<0.5억은 '1억 원 미만')"""
+    sign = "-" if n < 0 else ""
+    eok = (abs(int(n)) + 50_000_000) // 100_000_000      # round()는 짝수 반올림이라 2.5억→2억이 된다
+    if eok == 0 and n:
+        return f"{sign}1억 원 미만"                       # '0억 원'은 사실과 다르게 들린다
+    jo, rest = divmod(eok, 10000)                         # 음수를 divmod 하면 '-1조 5,191억'처럼 틀린다 → 절댓값으로
     if jo and rest:
-        return f"{jo}조 {rest:,}억 원"
-    return f"{jo}조 원" if jo else f"{rest:,}억 원"
+        return f"{sign}{jo}조 {rest:,}억 원"
+    return f"{sign}{jo}조 원" if jo else f"{sign}{rest:,}억 원"
 
 
 def and_join(names):
