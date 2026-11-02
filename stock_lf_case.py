@@ -8,6 +8,8 @@
   - 아래: 말풍선 + 따개미·도감탐정 (Shorts와 같은 캐릭터·같은 목소리)
 차트·카드는 전부 직접 그린다(증권사 HTS·인베스팅 캡처·영화 장면 안 씀).
 """
+import functools
+import inspect
 import math
 import os
 import subprocess
@@ -66,7 +68,40 @@ def _ease(p):
     return 1 - (1 - p) ** 3
 
 
+# ── 렌더 캐시 (2026-11 속도 개선) ──────────────────────────
+# 카드는 (인자, t)의 순수 함수이고, 등장 애니메이션이 끝난 뒤(_ease 가 1로 고정된 뒤)에는 t 와 무관하게 같은 그림이다.
+# 그래서 '끝나는 시각' 이후 호출은 처음 그린 그림을 그대로 돌려준다(같은 객체 — 받은 쪽은 수정하지 말 것).
+# render() 는 같은 카드 객체가 연달아 오면 무대+메모 합성 결과까지 재사용한다.
+_SETTLE_CACHE = {}
+
+
+def _settles(end_of):
+    """end_of(**인자_t_제외) → 이 시각 이후로는 그림이 안 변한다(None 이면 계속 변함)."""
+    def deco(fn):
+        sig = inspect.signature(fn)
+
+        def wrap(*args, **kw):
+            ba = sig.bind(*args, **kw)
+            ba.apply_defaults()
+            a = dict(ba.arguments)
+            t = a.pop("t")
+            end = end_of(**a)
+            if end is None or t < end:
+                return fn(*args, **kw)
+            key = (fn.__name__, repr(sorted(a.items())))
+            im = _SETTLE_CACHE.get(key)
+            if im is None:
+                if len(_SETTLE_CACHE) > 64:
+                    _SETTLE_CACHE.clear()
+                im = _SETTLE_CACHE[key] = fn(*args, **kw)
+            return im
+        functools.update_wrapper(wrap, fn)
+        return wrap
+    return deco
+
+
 # ── 무대 카드들 ──────────────────────────────────────────
+@_settles(lambda period, names, head, sub: 0.6 + 0.18 * max(0, len(names) - 1))
 def card_title(period, names, t, head="이번 주 사건파일", sub=None):
     p, d = _panel(STAGE)
     d.text((650, 170), head, font=F(110), fill=YEL, anchor="mm")
@@ -85,6 +120,7 @@ def card_title(period, names, t, head="이번 주 사건파일", sub=None):
     return p
 
 
+@_settles(lambda tally: 1.3)
 def card_tally(tally, t):
     p, d = _panel(STAGE)
     d.text((650, 70), f"판정 성적표 · {sum(tally.values())}건", font=F(60), fill=YEL, anchor="mm")
@@ -103,6 +139,7 @@ def card_tally(tally, t):
     return p
 
 
+@_settles(lambda rows, ev_idx, focus, pct, tag, label: {"draw": 1.0, "after": 0.6}.get(focus))
 def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉 · 최근 거래일"):
     """rows: [[날짜,시,고,저,종,거래량],...]. ev_idx: 사건일 인덱스.
     focus: 'draw'(그려지는 중) / 'event'(사건일 동그라미 글로우+화살표) / 'after'(그 뒤 며칠 강조 띠)."""
@@ -170,6 +207,7 @@ def card_chart(rows, ev_idx, t, focus="event", pct=None, tag=None, label="일봉
     return p
 
 
+@_settles(lambda items, hot, title, hot_tag: 0.3 + 0.12 * max(0, min(len(items), 7) - 1))
 def card_disc(items, hot, t, title=None, hot_tag="사업 내용 공시"):
     """items: 공시 제목들, hot: 강조할 제목(사업 내용 공시)."""
     p, d = _panel(STAGE)
@@ -193,6 +231,7 @@ def card_disc(items, hot, t, title=None, hot_tag="사업 내용 공시"):
     return p
 
 
+@_settles(lambda mark, label: 0.55)
 def card_stamp(mark, label, t):
     p, d = _panel(STAGE)
     d.text((650, 70), "이 움직임, 그날 공시로 설명되나?", font=F(56), fill=YEL, anchor="mm")
@@ -350,6 +389,7 @@ ORANGE = (255, 170, 80)
 KIND_COL = {"us": BLUE, "macro": YEL, "ir": GREEN, "ipo": PINK, "pay": ORANGE}
 
 
+@_settles(lambda rows, label, base_idx, base_label: 1.1)
 def card_index(rows, t, label="코스피 종가", base_idx=1, base_label="전주 금요일"):
     """rows: [(날짜 'YYYY-MM-DD', 종가, 등락률%)] — 거래소 공식 종가만 넣는다."""
     p, d = _panel(STAGE)
@@ -398,6 +438,7 @@ def card_index(rows, t, label="코스피 종가", base_idx=1, base_label="전주
     return p
 
 
+@_settles(lambda days, focus, head: 0.3 + 0.08 * max(0, len(days) - 1))
 def card_calendar(days, focus, t, head="이번 주 일정표"):
     """days: [(요일, '11/2', [(kind, text), ...]) ×5]. focus: 강조할 열 index 또는 None."""
     p, d = _panel(STAGE)
@@ -437,6 +478,7 @@ def card_calendar(days, focus, t, head="이번 주 일정표"):
     return p
 
 
+@_settles(lambda rows: 0.5 + 0.12 * max(0, len(rows) - 1))
 def card_ipo(rows, t):
     """rows: [(종목, 청약일, 공모가 문자열, 확정여부, 주간사)]"""
     p, d = _panel(STAGE)
@@ -462,6 +504,7 @@ def card_ipo(rows, t):
     return p
 
 
+@_settles(lambda head, big, sub, nodes: max(0.6, 0.6 + 0.35 * max(0, len(nodes) - 1)))
 def card_timeline(head, big, sub, nodes, t):
     """nodes: [(날짜, 설명, 색)]"""
     p, d = _panel(STAGE)
@@ -484,6 +527,7 @@ def card_timeline(head, big, sub, nodes, t):
     return p
 
 
+@_settles(lambda head, items: 0.3 + 0.15 * max(0, min(len(items), 3) - 1))
 def card_news(head, items, t):
     """items: [(언론사, 제목)] — 보도는 반드시 언론사를 붙여 보여준다. 제목이 길면 두 줄로 나눠 상자 안에 넣는다."""
     p, d = _panel(STAGE)
