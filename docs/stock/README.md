@@ -44,7 +44,7 @@ flowchart LR
 | `stock_lf_case.py` | 16:9 화면: 카드·사건 메모·말풍선·캐릭터·`render()` | 운영 중 |
 | `stock_lf_publish.py` | 롱폼 검수·업로드 승인 봇, 롱폼 원장(`lf_ledger`) | 운영 중 |
 | `tts_budget.py` | 타입캐스트 월 무료 한도(기본 28,000자) 장부. 넘으면 OpenAI로 전환 (`:1-10`, `:20`) | 운영 중 |
-| `market_calendar.py` | KRX·미국 휴장일, FOMC·CPI·고용·PCE·금통위, 옵션 만기 | 운영 중. **2027년 표 미등록**(`:20`, `COVERED_YEARS`) |
+| `market_calendar.py` | KRX·미국 휴장일, FOMC·CPI·고용·PCE·금통위, 옵션 만기 | 운영 중. 2026·2027 등록. **2027 KRX 휴장일은 잠정**(`KRX_PROVISIONAL_YEARS`, 거래소 12월 공지와 대조 필요) |
 | `stock_dialog.py` | 캐릭터·폰트·말풍선 그림 재료, TTS(`synth_lines`), 쇼츠 대사 LLM | 공용 |
 | `stock_ticker.py` | 시세·상한가·DART 수집, 쇼츠 판정, 자동 선택(`auto_pick`), 예약 시각(`publish_time`) | 쇼츠(예전), 롱폼이 일부 import |
 | `stock_video.py` | 텔레그램 전송·승인, YouTube 공개 상태·재생목록, 경로 상수(`WORK`·`OUT`) | 공용 |
@@ -118,7 +118,7 @@ flowchart LR
 | "대본 검사 실패: … 금지어" | 알림에 나온 줄 번호·단어 | 뉴스 제목이 원인이면 그날은 건너뛰거나 `NEWS_BAD_TITLE`(`stock_lf_week_auto.py:55`)에 추가 |
 | "길이 …초 — 재료 부족 / 5분 초과" | `--facts-only`로 대본만 보기 | 재료가 적은 날은 올리지 않는 것이 정상 동작 |
 | "지수가 아직 없음(장 마감 전?)" | 실행 시각 | 거래소 지수 반영 후 다시 실행(`stock_lf_daily.py:91`) |
-| 연말·새해에 날짜가 이상함 | `market_calendar.py`의 `COVERED_YEARS` | **2027년 휴장일·FOMC 등 표를 채워야 함.** 미등록 연도는 양력 고정 휴장일만 막음 |
+| 연말·새해에 날짜가 이상함 | `market_calendar.py`의 `COVERED_YEARS`·`KRX_PROVISIONAL_YEARS` | 2027 KRX 휴장일은 거래소 공지(보통 12월)와 대조. PCE 2027년 1·2·10월 발표일은 비어 있음. 2028년은 2027년 하반기에 채움. 미등록 연도는 양력 고정 휴장일만 막음 |
 | 음성이 갑자기 OpenAI 목소리 | `python tts_budget.py`로 이번 달 사용량 확인 | 정상(월 한도 도달). `--set N`으로 장부 보정(`tts_budget.py:67-71`) |
 | 버튼을 눌러도 반응 없음 | 같은 토큰으로 다른 봇 프로세스가 대기 중인지 | 다른 대기 프로세스 종료(§3 토큰 주의) |
 | 업로드 "구글 로그인을 완료하세요" | 토큰 만료·폐기 | `python youtube_upload.py --auth --channel stock`. 대화형이라 PC 앞에서 실행(`youtube_upload.py:208-230`) |

@@ -72,21 +72,50 @@ def test_export_data_on_first_trading_day_of_month():
     assert (D(2026, 12, 1), "한국 11월 수출입동향") in t
 
 
-def test_year_boundary_warns_for_unregistered_year():
-    ev = MC.events_between(D(2026, 12, 28), D(2027, 1, 8))
-    t = titles(ev)
-    assert (D(2026, 12, 28), "⚠ 달력 미등록 연도") in t
-    assert (D(2026, 12, 31), "한국 증시 휴장") in t
-    assert (D(2027, 1, 14), "코스피200 옵션 만기일") not in t and (D(2027, 1, 7), "미국 증시 휴장") not in t
-    # 1월 수출입동향은 '12월'분이어야 한다(1월이면 전월=12월)
+def test_year_boundary_2026_2027_has_no_warning():
+    t = titles(MC.events_between(D(2026, 12, 28), D(2027, 1, 8)))
+    assert all(tt != "⚠ 달력 미등록 연도" for _, tt in t)
+    assert (D(2026, 12, 31), "한국 증시 휴장") in t and (D(2027, 1, 1), "한국 증시 휴장") in t
+    assert (D(2027, 1, 8), "미국 고용보고서 2026년 12월분") in t
+    assert (D(2027, 1, 4), "한국 2026년 12월 수출입동향") not in t        # 1/1 이 휴장이라 넣지 않음
     assert all(not tt.startswith("한국 0월") for _, tt in t)
 
 
+def test_year_boundary_warns_for_unregistered_year():
+    ev = MC.events_between(D(2027, 12, 27), D(2028, 1, 7))
+    t = titles(ev)
+    assert (D(2027, 12, 27), "⚠ 달력 미등록 연도") in t
+    assert (D(2027, 12, 31), "한국 증시 휴장") in t
+
+
+@pytest.mark.parametrize("d, want", [
+    (D(2027, 2, 8), False), (D(2027, 2, 9), False), (D(2027, 2, 10), True),       # 설 연휴 + 대체(2/9)
+    (D(2027, 5, 3), False), (D(2027, 5, 13), False), (D(2027, 7, 19), False),    # 노동절·제헌절 대체, 부처님오신날
+    (D(2027, 9, 14), False), (D(2027, 9, 16), False), (D(2027, 9, 17), True),     # 추석
+    (D(2027, 10, 4), False), (D(2027, 10, 11), False), (D(2027, 12, 27), False), (D(2027, 12, 31), False),
+    (D(2027, 6, 7), True),                                                        # 현충일(일) 대체 없음
+])
+def test_krx_2027_provisional(d, want):
+    assert MC.is_krx_trading_day(d) is want
+    assert 2027 in MC.KRX_PROVISIONAL_YEARS
+
+
+def test_2027_macro_tables():
+    assert len([d for d in MC.US_HOLIDAYS if d.year == 2027]) == 10              # NYSE 2027 휴장 10일
+    assert [e for s_, e, sep in MC.FOMC if e.year == 2027 and sep] == [D(2027, 3, 17), D(2027, 6, 9), D(2027, 9, 15), D(2027, 12, 8)]
+    assert len([d for d in MC.US_CPI if d.year == 2027]) == 12 and len([d for d in MC.US_JOBS if d.year == 2027]) == 12
+    assert len([d for d in MC.BOK_RATE if d.year == 2027]) == 8
+    assert all(d.weekday() == 4 for d in MC.US_JOBS if d.year == 2027)            # 고용보고서는 금요일
+    t = titles(MC.events_between(D(2027, 6, 7), D(2027, 6, 11)))
+    assert (D(2027, 6, 9), "미국 FOMC 금리 결정") in t and (D(2027, 6, 10), "미국 소비자물가(CPI) 5월분") in t
+    assert (D(2027, 6, 10), "코스피200 옵션 만기일") in t
+
+
 def test_unregistered_year_fixed_holidays():
-    # 회귀: 2027 표가 없어 2027-01-01(신정)을 거래일로 봤다
-    assert MC.is_krx_trading_day(D(2027, 1, 1)) is False
-    assert MC.is_krx_trading_day(D(2027, 3, 1)) is False
-    assert MC.is_krx_trading_day(D(2027, 1, 4)) is True
+    # 회귀: 표가 없는 해의 1/1(신정)을 거래일로 봤다 (2027 은 표를 채웠으니 2028 로 확인)
+    assert MC.is_krx_trading_day(D(2028, 3, 1)) is False
+    assert MC.is_krx_trading_day(D(2028, 5, 5)) is False
+    assert MC.is_krx_trading_day(D(2028, 1, 4)) is True
     assert MC.option_expiry(2027, 1) == D(2027, 1, 14)
 
 
