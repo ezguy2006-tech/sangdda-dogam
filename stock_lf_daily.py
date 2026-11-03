@@ -503,6 +503,9 @@ def notify_and_wait(pkg, url, terr, when):
             data = cb.get("data", "")
             if not data.startswith(("dlc:", "dln:")):
                 continue
+            # 주인 채팅에서, 방금 올린 이 영상의 버튼만 — callback_data 는 클라이언트가 임의로 만들 수 있다
+            if str(cb["message"]["chat"]["id"]) != str(sv.tg_chat_id()) or data[4:] != vid:
+                continue
             try:
                 sv.tg("answerCallbackQuery", callback_query_id=cb["id"])
             except Exception:  # noqa: BLE001

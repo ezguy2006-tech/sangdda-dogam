@@ -196,7 +196,13 @@ def launch(chat, name, extra=None):
             pipeline.send(chat, "소재 번호가 필요합니다. 예: <code>/해양 6</code>\n"
                                 "번호는 /소재 로 확인하세요.", token=token())
             return
+        # 버튼(callback_data) 경로도 텍스트 경로와 같은 검사를 거친다 — 명령줄에 닿는 값은 대장에 있는 정수뿐
+        if not extra.isdigit() or extra not in {str(r["id"]) for r in mst.load_ledger()}:
+            pipeline.send(chat, "잘못된 소재 번호입니다. /소재 로 확인해주세요.", token=token())
+            return
         argv.append(extra)
+    elif extra is not None:
+        return                                   # 인자를 받지 않는 작업에 인자가 붙어 오면 버린다
 
     def done(nm, code, log_path, secs):
         icon = "✅" if code == 0 else "❌"
