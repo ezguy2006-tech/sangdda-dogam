@@ -1,0 +1,24 @@
+--- a/pipeline.py
++++ b/pipeline.py
+@@ -806,6 +806,9 @@
+             cb = up.get("callback_query")
+             if not cb:
+                 continue
++            if str(cb["message"]["chat"]["id"]) != str(st["chat_id"]):      # 주인 채팅의 버튼만 처리
++                log("  ⚠ 외부 채팅 버튼 무시")
++                continue
+             try:
+                 tg("answerCallbackQuery", callback_query_id=cb["id"])
+             except Exception:
+--- a/stock_lf_daily.py
++++ b/stock_lf_daily.py
+@@ -499,6 +499,9 @@
+             data = cb.get("data", "")
+             if not data.startswith(("dlc:", "dln:")):
+                 continue
++            # 주인 채팅에서, 방금 올린 이 영상의 버튼만 — callback_data 는 클라이언트가 임의로 만들 수 있다
++            if str(cb["message"]["chat"]["id"]) != str(sv.tg_chat_id()) or data[4:] != vid:
++                continue
+             try:
+                 sv.tg("answerCallbackQuery", callback_query_id=cb["id"])
+             except Exception:  # noqa: BLE001
