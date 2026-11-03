@@ -719,7 +719,8 @@ def lint_script(lines):
             probs.append(f"{i}번 줄 금지어 '{m.group(0)}': {ln['text'][:40]}")
         if len(ln["text"]) > 95:
             probs.append(f"{i}번 줄이 너무 김({len(ln['text'])}자)")
-    asks = sum(bool(re.search(r"댓글|구독|좋아요|알려 주세요", ln["text"])) for ln in lines)
+    # 따옴표로 인용한 뉴스 제목('구독경제 …') 안의 단어는 요청이 아니다(F-3) — 금지어 검사는 인용까지 그대로 한다
+    asks = sum(bool(re.search(r"댓글|구독|좋아요|알려 주세요", re.sub(r"'[^']*'", "", ln["text"]))) for ln in lines)
     if asks > 1:
         probs.append(f"요청이 {asks}개(마무리 요청은 1개)")
     if probs:
