@@ -216,6 +216,7 @@ def build_script(X):
     period = f"{d.year}.{d.month:02d}.{d.day:02d} 장 마감"
     X["period"] = period
     up = kp[2] >= 0
+    flat = round(kp[2], 2) == 0                    # 보합(표시 0.00%)은 올랐다·내렸다고 하지 않는다
     ords = ["첫 번째", "두 번째", "세 번째"]
     seed = d.toordinal()
 
@@ -224,7 +225,7 @@ def build_script(X):
     who = names[0] if len(names) == 1 else f"{names[0]}{'과' if A.has_batchim(names[0]) else '와'} {names[1]}"
     chips = [f"코스피 {kp[2]:+.2f}%"] + [f"{m['name']} {m['rate']:+.1f}%" for m in mv] + ([f"상한가 {X['upper_n']}종목"] if X["upper_n"] else []) + ([f"내일 일정 {len(X['items'])}개"] if X["items"] else [])
     sc = S("title", None, lambda t: C.card_title(period, chips[:8], t, head="오늘 장 마감", sub=f"{d.month}월 {d.day}일 ({WD[d.weekday()]})"))
-    add("owl", "inspect", f"오늘 코스피가 {abs(kp[2]):.2f}% {'올랐습니다' if up else '내렸습니다'}. 같은 날 {who}에는 어떤 일이 있었을까요?", sc)
+    add("owl", "inspect", f"오늘 코스피가 {'보합으로 마감했습니다' if flat else f'{abs(kp[2]):.2f}% ' + ('올랐습니다' if up else '내렸습니다')}. 같은 날 {who}에는 어떤 일이 있었을까요?", sc)
     add("owl", "base", "오늘 시장부터 내일 일정까지, 짧게 정리합니다.", sc)
     ant_q = ["저는 내일 뭐가 오르는지가 제일 궁금해요!", "오늘 장 어땠어요? 빨리 알려 주세요!", "제 종목은 괜찮았나요?"][seed % 3]
     add("ant", "excited", ant_q, sc)
@@ -236,9 +237,11 @@ def build_script(X):
     rows = X["kospi"]
     sc = S("idx", "오늘 시장", lambda t: C.card_index(rows, t, f"코스피 종가 · 최근 {len(rows)}거래일", base_idx=0, base_label=None))
     add("owl", "inspect", f"먼저 시장입니다. 코스피는 {kp[1]:,.2f}로 마감했습니다.", sc)
-    add("owl", "base", f"코스닥은 {kd[1]:,.2f}, {abs(kd[2]):.2f}% {'올랐습니다' if kd[2] >= 0 else '내렸습니다'}.", sc)
-    dn = sum(1 for r in rows if r[2] < 0)
-    add("owl", "inspect", f"최근 {len(rows)}거래일 중 코스피가 내린 날은 {dn}일, 오른 날은 {len(rows) - dn}일입니다.", sc)
+    add("owl", "base", f"코스닥은 {kd[1]:,.2f}, " + ("보합입니다." if round(kd[2], 2) == 0 else f"{abs(kd[2]):.2f}% {'올랐습니다' if kd[2] >= 0 else '내렸습니다'}."), sc)
+    dn = sum(1 for r in rows if round(r[2], 2) < 0)
+    un = sum(1 for r in rows if round(r[2], 2) > 0)
+    add("owl", "inspect", f"최근 {len(rows)}거래일 중 코스피가 내린 날은 {dn}일, 오른 날은 {un}일입니다."
+        + (f" 보합은 {len(rows) - dn - un}일입니다." if len(rows) - dn - un else ""), sc)
     if abs(kp[2]) >= 2:
         add("ant", "shock" if not up else "excited", f"하루에 {abs(kp[2]):.2f}%나요?!", sc)
     heads = A.google_news("코스피 마감", d, days=1, must=["코스피"])
@@ -253,6 +256,7 @@ def build_script(X):
         label = f"{name} 일봉 · 최근 20거래일"
         info = m["info"]
         upm = m["rate"] > 0
+        flat_m = round(m["rate"], 2) == 0              # 보합 종목을 '내렸다'고 말하던 문제(F-1)
         tag = (f"{m['rate']:+.2f}%", C.UP if upm else C.DOWN)
         ev_i = next((i for i, r in enumerate(rows_) if r[0] == d.strftime("%Y%m%d")), len(rows_) - 1) if rows_ else None
         add("owl", "inspect", f"{ords[si]} 종목은 {name}입니다." + (" 오늘 차트부터 보겠습니다." if rows_ else ""),
@@ -260,9 +264,9 @@ def build_script(X):
               (lambda t, nm=name: C.card_disc([nm], set(), t, title=nm, hot_tag="")), mem), mem, ("종목", name, C.WHITE))
         sc = S(f"m{si}_ev", sec, (lambda t, r=rows_, e=ev_i, tg=tag, l=label: C.card_chart(r, e, t, "event", tag=tg, label=l)) if rows_ else
                (lambda t, nm=name: C.card_disc([nm], set(), t, title=nm, hot_tag="")), mem)
-        add("ant", "shock" if abs(m["rate"]) >= 5 else "curious", f"오늘 {'크게 올랐어요' if upm else '많이 떨어졌어요'}!" if abs(m["rate"]) >= 5 else f"오늘 {abs(m['rate']):.1f}% {'올랐네요' if upm else '내렸네요'}.", sc)
+        add("ant", "shock" if abs(m["rate"]) >= 5 else "curious", f"오늘 {'크게 올랐어요' if upm else '많이 떨어졌어요'}!" if abs(m["rate"]) >= 5 else ("오늘은 보합이네요." if flat_m else f"오늘 {abs(m['rate']):.1f}% {'올랐네요' if upm else '내렸네요'}."), sc)
         add("owl", "base" if upm else "inspect",
-            f"{abs(m['rate']):.2f}% {'올라' if upm else '내려'} {m['price']:,}원에 마감했습니다." + (f" 거래대금은 {A.won(m['trade_amount'])}입니다." if X["trade_ok"] else ""), sc,
+("보합인 " if flat_m else f"{abs(m['rate']):.2f}% {'올라' if upm else '내려'} ") + f"{m['price']:,}원에 마감했습니다." + (f" 거래대금은 {A.won(m['trade_amount'])}입니다." if X["trade_ok"] else ""), sc,
             mem, ("오늘 등락률", tag[0], tag[1]))
         mem.append(("종가", f"{m['price']:,}원", C.WHITE, len(lines) - 1))
         if X["trade_ok"]:
@@ -373,7 +377,7 @@ def make_titles(X, thumb):
     d = X["d"]
     kp = X["kospi"][-1]
     head = f"{d.month}/{d.day} 장마감"
-    tails = [f"코스피 {abs(kp[2]):.2f}% {'상승' if kp[2] >= 0 else '하락'}"]
+    tails = ["코스피 보합" if round(kp[2], 2) == 0 else f"코스피 {abs(kp[2]):.2f}% {'상승' if kp[2] >= 0 else '하락'}"]
     for m in X["movers"][1:]:
         ph = m["disc"][1]
         tails.append(f"{m['name']} {m['rate']:+.1f}%" + (f", {ph[1]} 공시" if ph else ""))
