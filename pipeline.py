@@ -105,8 +105,16 @@ def save_state(st):
 # ─────────────────────────────────────────────────────────
 # 텔레그램
 # ─────────────────────────────────────────────────────────
+def _tg_post(url, **kw):
+    """requests 의 연결 오류 메시지에는 URL(= /bot<토큰>/…)이 그대로 들어간다 → 토큰을 지운 오류로 바꿔 던진다."""
+    try:
+        return requests.post(url, **kw)
+    except requests.RequestException as e:
+        raise RuntimeError(f"telegram 연결 오류: {type(e).__name__}") from None
+
+
 def tg(method, token=None, **params):
-    r = requests.post(f"https://api.telegram.org/bot{token or TOKEN}/{method}", json=params, timeout=60)
+    r = _tg_post(f"https://api.telegram.org/bot{token or TOKEN}/{method}", json=params, timeout=60)
     data = r.json()
     if not data.get("ok"):
         raise RuntimeError(f"telegram {method}: {data.get('description')}")
@@ -168,7 +176,7 @@ def _shrink_for_telegram(path):
 def send_video(chat_id, path, caption, token=None):
     path = _shrink_for_telegram(path)
     with open(path, "rb") as f:
-        r = requests.post(
+        r = _tg_post(
             f"https://api.telegram.org/bot{token or TOKEN}/sendVideo",
             data={"chat_id": chat_id, "caption": caption[:1000], "supports_streaming": "true"},
             files={"video": (os.path.basename(path), f, "video/mp4")},
@@ -180,7 +188,7 @@ def send_video(chat_id, path, caption, token=None):
 
 def send_doc(chat_id, path, caption="", token=None):
     with open(path, "rb") as f:
-        requests.post(
+        _tg_post(
             f"https://api.telegram.org/bot{token or TOKEN}/sendDocument",
             data={"chat_id": chat_id, "caption": caption[:1000]},
             files={"document": (os.path.basename(path), f)},
@@ -805,6 +813,9 @@ def serve(timeout=21600):
             offset = up["update_id"] + 1
             cb = up.get("callback_query")
             if not cb:
+                continue
+            if str(cb["message"]["chat"]["id"]) != str(st["chat_id"]):      # 주인 채팅의 버튼만 처리
+                log("  ⚠ 외부 채팅 버튼 무시")
                 continue
             try:
                 tg("answerCallbackQuery", callback_query_id=cb["id"])

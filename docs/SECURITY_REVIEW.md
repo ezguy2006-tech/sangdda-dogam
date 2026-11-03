@@ -3,7 +3,7 @@
 - 대상: `main` @ `d281490` (세션 1·2·4 merge 직후)
 - 방법: 코드 읽기만 했다. 실행·네트워크 호출·비밀값 열람은 하지 않았다.
 - 범위: `remote_bot.py`, `youtube_upload.py`, `pipeline.py`, 그리고 외부 텍스트(뉴스 제목·공시 원문·커뮤니티 글)가 프롬프트·파일명·ffmpeg 인자·텔레그램 메시지로 흘러가는 경로.
-- 수정 제안은 `docs/proposed_patches/*.patch`로만 만들었다. **적용하지 않았다.** 세 패치 모두 `git apply --check`가 통과한다.
+- 수정 제안은 `docs/proposed_patches/*.patch`로 만들었다. 2026-11-03에 사용자 승인으로 세 패치를 적용했다(브랜치 `cloud/security-patches`, 검증 `tests/security/`). S-1·S-3·S-4는 **적용됨**이고, 나머지는 제안 상태다.
 - 표기
   - 심각도: **상** = 원격에서 바로 악용 / **중** = 비밀 노출·권한 과다 / **하** = 방어 심층·견고성
   - **미확인** = 저장소 밖 코드(clip-auto 등)라 확인하지 못한 것
