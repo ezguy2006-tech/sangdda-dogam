@@ -888,7 +888,10 @@ def run(sun, send=True, facts_only=False, stills=False):
             paths.append(p)
         print("\n".join(paths))
         return F
+    import tts_budget as TB          # 장마감(stock_lf_daily.run)과 같은 타입캐스트 월 한도 장부를 거친다
+    TB.prepare(lines)
     segs, durs = D.synth_lines(lines)
+    TB.record(lines)
     total = sum(durs)
     log(f"  TTS {'OpenAI 폴백' if D._tc.get('dead') else D.TTS_ENGINE} · 총 {total:.0f}초")
     if total > MAX_SEC:
