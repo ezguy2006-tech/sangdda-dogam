@@ -382,8 +382,11 @@ def _supertonic_tts(text, who, out):
     tts.save_audio(wav, out)
 
 
-def synth_lines(lines):
+def synth_lines(lines, _no_openai=False):
+    """줄별 음성 합성. 엔진 순서: 타입캐스트 → OpenAI → 슈퍼토닉.
+    어느 엔진이든 중간에 실패하면 영상 전체를 다음 엔진으로 처음부터 다시 만든다(한 영상에 목소리가 섞이지 않게)."""
     segs, durs = [], []
+    no_oa = _no_openai
     trim = ("silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.02,areverse,"
             "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse")
     for i, ln in enumerate(lines):
@@ -398,12 +401,18 @@ def synth_lines(lines):
                 _tc["dead"] = True               # 한 영상 안에서 목소리가 섞이지 않게, 이후 줄도 전부 다음 엔진으로
                 log(f"  ⚠ 타입캐스트 실패({str(e)[:100]}) → OpenAI 음성으로")
                 if i:
-                    return synth_lines(lines)
+                    return synth_lines(lines, no_oa)
         if not done:
             try:
+                if no_oa:
+                    raise RuntimeError("이 영상은 앞 줄에서 OpenAI 가 실패함")
                 _openai_tts(_say_text(ln["text"]), ln["who"], ln["face"], raw)
             except Exception as e:  # noqa: BLE001
-                log(f"  ⚠ OpenAI TTS 실패({str(e)[:80]}) → 슈퍼토닉")
+                if not no_oa:
+                    log(f"  ⚠ OpenAI TTS 실패({str(e)[:80]}) → 슈퍼토닉")
+                    if i:                         # 앞 줄은 OpenAI 목소리 → 전체를 슈퍼토닉으로 다시(목소리 섞임 방지)
+                        return synth_lines(lines, True)
+                    no_oa = True                  # 첫 줄부터 실패 → 남은 줄도 OpenAI 를 다시 시도하지 않는다
                 _supertonic_tts(_say_text(ln["text"]), ln["who"], raw)
                 tempo = 1.0
         gap = 0.45 if ln["show"] == "quiz" else (0.6 if i == len(lines) - 1 else 0.12)
