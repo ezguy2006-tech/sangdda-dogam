@@ -46,7 +46,7 @@ CHANNELS = {
         "secret": "client_secret.json",
         "token": os.path.join("work", "youtube_token.json"),
         "scopes": UPLOAD_SCOPE,
-        "account": "ezguy2064@gmail.com",   # ★콘솔 계정(2006)이 아니라 채널 소유 계정(2064)
+        "account": os.environ.get("YT_DEFAULT_ACCOUNT"),   # 채널 소유 계정 이메일 (환경변수로 지정, 코드에 직접 쓰지 않는다)
     },
     # 주식 쇼츠 채널 (상따도감)
     "stock": {
